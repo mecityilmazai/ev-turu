@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="robots" content="noindex, nofollow">
+<title>Ev Turu</title>
+<style>
+  :root { --ink: #f3efe8; --dim: rgba(243, 239, 232, .7); --line: rgba(243, 239, 232, .22); --accent: #c9a56a; --bg: #0d0d0c; }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; background: var(--bg); color: var(--ink); font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif; overflow: hidden; overscroll-behavior: none; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+  canvas.drag { cursor: grabbing; }
+  .shade { position: fixed; inset: 0; pointer-events: none; background: linear-gradient(180deg, rgba(0, 0, 0, .38) 0, rgba(0, 0, 0, 0) 18%, rgba(0, 0, 0, 0) 62%, rgba(0, 0, 0, .66) 100%); }
+  header { position: fixed; left: 0; right: 0; top: 0; padding: 22px 30px; display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; pointer-events: none; }
+  .where small { display: block; font-size: 11px; letter-spacing: .28em; text-transform: uppercase; color: var(--accent); margin-bottom: 6px; }
+  .where h1 { font-family: Georgia, "Times New Roman", serif; font-weight: 400; font-size: clamp(22px, 3vw, 40px); line-height: 1.05; text-shadow: 0 2px 24px rgba(0, 0, 0, .5); }
+  .top { display: flex; gap: 8px; pointer-events: auto; flex-wrap: wrap; justify-content: flex-end; }
+  .btn { border: 1px solid var(--line); background: rgba(13, 13, 12, .5); color: var(--ink); font: inherit; font-size: 12px; letter-spacing: .12em; text-transform: uppercase; padding: 10px 14px; border-radius: 999px; cursor: pointer; backdrop-filter: blur(8px); text-decoration: none; white-space: nowrap; }
+  .btn:hover, .btn:focus-visible { border-color: var(--accent); outline: none; }
+  .btn.gold { background: var(--accent); color: #14110b; border-color: var(--accent); font-weight: 600; }
+  nav { position: fixed; left: 0; right: 0; bottom: 0; padding: 0 30px 18px; }
+  .hint { font-size: 12px; color: var(--dim); letter-spacing: .04em; margin-bottom: 10px; text-shadow: 0 1px 8px rgba(0, 0, 0, .6); }
+  .rail { display: flex; gap: 10px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+  .rail::-webkit-scrollbar { display: none; }
+  .stop { flex: 0 0 auto; width: 132px; border: 0; padding: 0; background: none; color: var(--dim); font: inherit; text-align: left; cursor: pointer; }
+  .stop span { display: block; height: 74px; border-radius: 3px; background-size: cover; background-position: center; border: 1px solid var(--line); opacity: .75; }
+  .stop b { display: block; font-weight: 400; font-size: 12px; margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .stop.on { color: var(--ink); }
+  .stop.on span { opacity: 1; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .pad { position: fixed; right: 26px; bottom: 150px; display: none; grid-template-columns: repeat(3, 52px); grid-template-rows: repeat(2, 52px); gap: 6px; }
+  .pad button { border: 1px solid var(--line); background: rgba(13, 13, 12, .5); color: var(--ink); font-size: 20px; border-radius: 12px; backdrop-filter: blur(8px); touch-action: none; user-select: none; -webkit-user-select: none; }
+  .pad .up { grid-column: 2; grid-row: 1; } .pad .left { grid-column: 1; grid-row: 2; } .pad .down { grid-column: 2; grid-row: 2; } .pad .right { grid-column: 3; grid-row: 2; }
+  @media (pointer: coarse) { .pad { display: grid; } }
+  #fade { position: fixed; inset: 0; background: #000; opacity: 0; pointer-events: none; transition: opacity .28s linear; }
+  #fade.on { opacity: 1; }
+  #photo { position: fixed; inset: 0; background: #000; opacity: 0; pointer-events: none; transition: opacity .5s ease; }
+  #photo.on { opacity: 1; pointer-events: auto; }
+  #photo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  #photo .cap { position: absolute; left: 30px; top: 22px; }
+  #photo .close { position: absolute; right: 30px; top: 22px; }
+  #load { position: fixed; inset: 0; background: var(--bg); display: flex; align-items: center; justify-content: center; font-size: 13px; letter-spacing: .24em; text-transform: uppercase; color: var(--dim); transition: opacity .6s; }
+  #load.off { opacity: 0; pointer-events: none; }
+  @media (max-width: 700px) { header { padding: 16px; } nav { padding: 0 16px 14px; } .stop { width: 108px; } .stop span { height: 60px; } .pad { right: 14px; bottom: 132px; } #photo .cap { left: 16px; top: 16px; } #photo .close { right: 16px; top: 16px; } }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div class="shade"></div>
+<header>
+  <div class="where"><small id="floor"></small><h1 id="title"></h1></div>
+  <div class="top">
+    <button class="btn gold" id="real">Gerçekçi görünüm</button>
+    <a class="btn" href="index.html">Fotoğraf turu</a>
+  </div>
+</header>
+<div class="pad" id="pad">
+  <button class="up" data-k="w" aria-label="İleri">&#8593;</button>
+  <button class="left" data-k="a" aria-label="Sola">&#8592;</button>
+  <button class="down" data-k="s" aria-label="Geri">&#8595;</button>
+  <button class="right" data-k="d" aria-label="Sağa">&#8594;</button>
+</div>
+<nav>
+  <div class="hint" id="hint">Sürükleyerek etrafa bakın · zemine dokunarak ya da ok tuşlarıyla yürüyün</div>
+  <div class="rail" id="rail"></div>
+</nav>
+<div id="fade"></div>
+<div id="photo"><img id="photoImg" alt=""><div class="cap where"><small>Gerçekçi görünüm</small><h1 id="photoTitle"></h1></div><button class="btn close" id="photoClose">3D'ye dön</button></div>
+<div id="load">Model yükleniyor</div>
+<script src="stops.js"></script>
+<script src="walk-cams.js"></script>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { Sky } from 'three/addons/objects/Sky.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const stops = window.TOUR_STOPS || [], cams = window.WALK_CAMS || {};
+const EYE = 1.6, RADIUS = 0.32, SPEED = 2.6;
+const coarse = matchMedia('(pointer: coarse)').matches;
+const $ = (id) => document.getElementById(id);
+// model metres (x, y, z up) -> page axes (x, y up, z)
+const toPage = (p) => new THREE.Vector3(p[0], p[2], -p[1]);
+
+const canvas = $('view');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.9;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(72, 1, 0.05, 900);
+camera.rotation.order = 'YXZ';
+
+// sun as in the renders: 150 degrees clockwise from the plan's +y, 32 degrees high
+const az = THREE.MathUtils.degToRad(150), el = THREE.MathUtils.degToRad(32);
+const sunDir = toPage([Math.sin(az) * Math.cos(el), Math.cos(az) * Math.cos(el), Math.sin(el)]).normalize();
+const sky = new Sky();
+sky.scale.setScalar(800);
+Object.assign(sky.material.uniforms.turbidity, { value: 2.2 });
+Object.assign(sky.material.uniforms.rayleigh, { value: 1.1 });
+Object.assign(sky.material.uniforms.mieCoefficient, { value: 0.004 });
+Object.assign(sky.material.uniforms.mieDirectionalG, { value: 0.8 });
+sky.material.uniforms.sunPosition.value.copy(sunDir);
+scene.add(sky);
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.55;
+scene.add(new THREE.HemisphereLight(0xf4f6ff, 0xe0d9cd, 1.15));
+const sun = new THREE.DirectionalLight(0xfff1dc, 3.6);
+sun.position.copy(sunDir).multiplyScalar(70).add(new THREE.Vector3(0, 0, 3));
+sun.target.position.set(0, 0, 3);
+sun.castShadow = true;
+sun.shadow.mapSize.setScalar(coarse ? 2048 : 4096);
+Object.assign(sun.shadow.camera, { left: -26, right: 26, top: 26, bottom: -26, near: 5, far: 150 });
+sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.04;
+scene.add(sun, sun.target);
+// lawn beyond the modelled plot, so the horizon is not empty
+const far = new THREE.Mesh(new THREE.CircleGeometry(420, 48), new THREE.MeshStandardMaterial({ color: new THREE.Color(0.1, 0.19, 0.06), roughness: 1 }));
+far.rotation.x = -Math.PI / 2; far.position.y = -4.6; far.receiveShadow = true;
+scene.add(far);
+scene.fog = new THREE.Fog(0xcfdcec, 120, 520);
+
+// finishes on the floors: proposals, the same ones as in the realistic frames
+const PLASTER = new THREE.Color(0.8, 0.77, 0.72), LIMESTONE = new THREE.Color(0.7, 0.63, 0.52), OAK = new THREE.Color(0.56, 0.4, 0.25), CONCRETE = new THREE.Color(0.5, 0.5, 0.48);
+function tintFloors(mesh) {
+  mesh.updateWorldMatrix(true, false);
+  const g = mesh.geometry = mesh.geometry.clone(), pos = g.attributes.position, nor = g.attributes.normal;
+  const col = new Float32Array(pos.count * 3), v = new THREE.Vector3(), n = new THREE.Vector3(), nm = new THREE.Matrix3().getNormalMatrix(mesh.matrixWorld);
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+    n.fromBufferAttribute(nor, i).applyMatrix3(nm).normalize();
+    let c = PLASTER;
+    if (n.y > 0.7) {
+      if (Math.abs(v.y - 3.96) < 0.2) c = OAK;
+      else if (Math.abs(v.y) < 0.2) c = LIMESTONE;
+      else if (Math.abs(v.y + 4.0) < 0.2) c = (v.x > 0.4 && v.z > 4.8) ? CONCRETE : LIMESTONE;
+    }
+    col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  mesh.material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78 });
+}
+
+const colliders = [], floors = [], tappable = [];
+const FLOOR_MATS = new Set(['slab_plaster', 'stair_oak', 'lawn', 'retaining_concrete']);
+const GLASS = { glass_clear: 0.1, glass_railing: 0.2 };
+new GLTFLoader().load('model/ev.glb', (gltf) => {
+  gltf.scene.traverse((o) => {
+    if (!o.isMesh) return;
+    const name = o.material.name;
+    if (name === 'door_oak') { o.visible = false; return; }          // interior door leaves stand open, the openings are as drawn
+    o.castShadow = o.receiveShadow = true;
+    if (name in GLASS) {
+      o.material = new THREE.MeshStandardMaterial({ color: 0xdfeef2, transparent: true, opacity: GLASS[name], roughness: 0.04, metalness: 0, depthWrite: false, envMapIntensity: 2.2 });
+      o.castShadow = false; o.renderOrder = 2;
+      if (name === 'glass_railing') colliders.push(o);
+      return;
+    }
+    if (name === 'pool_water') {
+      o.material = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.13, 0.5, 0.56), transparent: true, opacity: 0.78, roughness: 0.06, envMapIntensity: 2 });
+      o.castShadow = false; o.renderOrder = 1; return;
+    }
+    if (name === 'slab_plaster') tintFloors(o);
+    if (name === 'lawn') o.material.color.setRGB(0.1, 0.19, 0.06);
+    if (name === 'mirror') { o.material.metalness = 1; o.material.roughness = 0.03; }
+    if (FLOOR_MATS.has(name)) floors.push(o);
+    if (name !== 'stair_oak' && name !== 'lawn') colliders.push(o);
+    tappable.push(o);
+  });
+  scene.add(gltf.scene);
+  jump(Math.max(0, stops.findIndex((s) => s.id.indexOf('ic-01') === 0)), true);
+  $('load').classList.add('off');
+}, undefined, () => { $('load').textContent = 'Model yüklenemedi'; });
+
+// ---- walking
+const eye = new THREE.Vector3(0, EYE, 0);
+let yaw = 0, pitch = 0, eyeY = EYE, airborne = false, walkTo = null, current = -1;
+const ray = new THREE.Raycaster(), DOWN = new THREE.Vector3(0, -1, 0), keys = new Set();
+const marker = new THREE.Mesh(new THREE.RingGeometry(0.16, 0.22, 40), new THREE.MeshBasicMaterial({ color: 0xc9a56a, transparent: true, opacity: 0.9, depthTest: false }));
+marker.rotation.x = -Math.PI / 2; marker.visible = false; marker.renderOrder = 5; scene.add(marker);
+
+function blocked(dir, len) {
+  const feet = eyeY - EYE;
+  for (const h of [0.3, 1.1]) {
+    ray.set(new THREE.Vector3(eye.x, feet + h, eye.z), dir); ray.near = 0; ray.far = len + RADIUS;
+    if (ray.intersectObjects(colliders, false).length) return true;
+  }
+  return false;
+}
+function step(dx, dz) {
+  const len = Math.hypot(dx, dz);
+  if (len < 1e-6) return false;
+  if (blocked(new THREE.Vector3(dx / len, 0, dz / len), len)) return false;
+  const feet = eyeY - EYE;
+  ray.set(new THREE.Vector3(eye.x + dx, feet + 0.9, eye.z + dz), DOWN); ray.near = 0; ray.far = airborne ? 60 : 1.45;
+  const hit = ray.intersectObjects(floors, false)[0];
+  if (!hit) return false;                                              // no floor ahead: an edge, the pool, a void
+  eye.x += dx; eye.z += dz; eyeY = hit.point.y + EYE;
+  return true;
+}
+function move(dx, dz) { return step(dx, dz) || step(dx, 0) || step(0, dz); }
+
+function nearestStop() {
+  let best = -1, bd = 1e9;
+  stops.forEach((s, i) => {
+    const c = cams[s.id]; if (!c) return;
+    const p = toPage(c.eye), d = Math.hypot(p.x - eye.x, p.z - eye.z) + Math.abs(p.y - eye.y) * 4;
+    if (d < bd) { bd = d; best = i; }
+  });
+  return best;
+}
+function label(i) {
+  if (i === current || i < 0) return;
+  current = i;
+  $('floor').textContent = stops[i].floor; $('title').textContent = stops[i].title;
+  document.querySelectorAll('.stop').forEach((b, k) => b.classList.toggle('on', k === i));
+  const on = document.querySelector('.stop.on'); if (on) on.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+}
+function place(i) {
+  const c = cams[stops[i].id], p = toPage(c.eye), t = toPage(c.target), d = t.clone().sub(p);
+  eye.set(p.x, p.y, p.z); eyeY = p.y; camera.position.copy(eye);
+  yaw = Math.atan2(-d.x, -d.z); pitch = THREE.MathUtils.clamp(Math.atan2(d.y, Math.hypot(d.x, d.z)) * 0.7, -0.5, 0.5);
+  ray.set(new THREE.Vector3(p.x, p.y, p.z), DOWN); ray.near = 0; ray.far = 60;
+  const hit = ray.intersectObjects(floors, false)[0];
+  airborne = !hit || Math.abs(p.y - hit.point.y - EYE) > 0.35;        // an aerial or sloping viewpoint: the first step settles on the ground
+  walkTo = null; marker.visible = false; label(i);
+}
+function jump(i, instant) {
+  if (i < 0 || !cams[stops[i].id]) return;
+  if (instant) return place(i);
+  $('fade').classList.add('on');
+  setTimeout(() => { place(i); $('fade').classList.remove('on'); }, 300);
+}
+
+// ---- input: drag looks around, a tap on a floor walks there, keys and the pad walk
+let down = null;
+canvas.addEventListener('pointerdown', (e) => { canvas.setPointerCapture(e.pointerId); down = { x: e.clientX, y: e.clientY, t: performance.now(), moved: 0 }; canvas.classList.add('drag'); });
+canvas.addEventListener('pointermove', (e) => {
+  if (!down) return;
+  const dx = e.clientX - down.x, dy = e.clientY - down.y;
+  down.x = e.clientX; down.y = e.clientY; down.moved += Math.abs(dx) + Math.abs(dy);
+  const k = (coarse ? 0.0052 : 0.0036);
+  yaw += dx * k; pitch = THREE.MathUtils.clamp(pitch + dy * k, -1.2, 1.2);
+});
+canvas.addEventListener('pointerup', (e) => {
+  canvas.classList.remove('drag');
+  const tap = down && down.moved < 8 && performance.now() - down.t < 450; down = null;
+  if (!tap) return;
+  const r = canvas.getBoundingClientRect();
+  ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1), camera); ray.near = 0; ray.far = 60;
+  const hit = ray.intersectObjects(tappable, false)[0];
+  if (!hit) return;
+  const n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+  if (n.y > 0.7 && floors.includes(hit.object)) { walkTo = hit.point.clone(); marker.position.copy(hit.point).y += 0.02; marker.visible = true; }
+  else { walkTo = hit.point.clone().addScaledVector(n, 0.5); marker.visible = false; }
+  $('hint').style.opacity = 0;
+});
+addEventListener('keydown', (e) => { const k = e.key.toLowerCase(); if ('wasd'.includes(k) || k.startsWith('arrow')) { keys.add(k); walkTo = null; marker.visible = false; e.preventDefault(); } if (k === 'escape') $('photo').classList.remove('on'); });
+addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
+document.querySelectorAll('#pad button').forEach((b) => {
+  const k = b.dataset.k;
+  b.addEventListener('pointerdown', (e) => { e.preventDefault(); keys.add(k); walkTo = null; marker.visible = false; });
+  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(ev, () => keys.delete(k));
+});
+
+stops.forEach((s, i) => {
+  const b = document.createElement('button');
+  b.className = 'stop';
+  const sp = document.createElement('span'); sp.style.backgroundImage = 'url(' + s.thumb + ')';
+  const t = document.createElement('b'); t.textContent = s.title;
+  b.append(sp, t); b.onclick = () => jump(i);
+  $('rail').appendChild(b);
+});
+$('real').onclick = () => { const s = stops[current]; if (!s) return; $('photoImg').src = s.image; $('photoTitle').textContent = s.title; $('photo').classList.add('on'); };
+$('photoClose').onclick = () => $('photo').classList.remove('on');
+$('photoImg').onclick = () => $('photo').classList.remove('on');
+
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h; camera.fov = w < h ? 86 : 72; camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize); resize();
+
+let last = performance.now(), sinceLabel = 0;
+renderer.setAnimationLoop((now) => {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  const f = (keys.has('w') || keys.has('arrowup') ? 1 : 0) - (keys.has('s') || keys.has('arrowdown') ? 1 : 0);
+  const side = (keys.has('d') ? 1 : 0) - (keys.has('a') ? 1 : 0);
+  const turn = (keys.has('arrowright') ? 1 : 0) - (keys.has('arrowleft') ? 1 : 0);
+  yaw -= turn * dt * 1.6;
+  let moved = false;
+  if (f || side) {
+    const s = Math.sin(yaw), c = Math.cos(yaw), d = SPEED * dt / Math.hypot(f, side);
+    moved = move((-s * f + c * side) * d, (-c * f - s * side) * d);
+  } else if (walkTo) {
+    const dx = walkTo.x - eye.x, dz = walkTo.z - eye.z, dist = Math.hypot(dx, dz), d = Math.min(dist, SPEED * dt);
+    if (dist < 0.06 || !(moved = move(dx / dist * d, dz / dist * d))) { walkTo = null; marker.visible = false; }
+  }
+  if (moved && airborne && Math.abs(eye.y - eyeY) < 0.05) airborne = false;
+  eye.y += (eyeY - eye.y) * Math.min(1, dt * (airborne ? 3 : 12));
+  camera.position.copy(eye); camera.rotation.set(pitch, yaw, 0);
+  sinceLabel += dt;
+  if (moved && sinceLabel > 0.4) { sinceLabel = 0; label(nearestStop()); }
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>
