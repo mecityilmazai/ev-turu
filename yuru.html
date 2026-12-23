@@ -20,6 +20,8 @@
   .btn:hover, .btn:focus-visible { border-color: var(--accent); outline: none; }
   .btn.gold { background: var(--accent); color: #14110b; border-color: var(--accent); font-weight: 600; }
   nav { position: fixed; left: 0; right: 0; bottom: 0; padding: 0 30px 18px; }
+  .floors { display: flex; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+  .floors .btn.on { background: var(--accent); border-color: var(--accent); color: #14110b; font-weight: 600; }
   .hint { font-size: 12px; color: var(--dim); letter-spacing: .04em; margin-bottom: 10px; text-shadow: 0 1px 8px rgba(0, 0, 0, .6); }
   .rail { display: flex; gap: 10px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
   .rail::-webkit-scrollbar { display: none; }
@@ -61,7 +63,8 @@
   <button class="right" data-k="d" aria-label="Sağa">&#8594;</button>
 </div>
 <nav>
-  <div class="hint" id="hint">Sürükleyerek etrafa bakın · zemine dokunarak ya da ok tuşlarıyla yürüyün</div>
+  <div class="hint" id="hint">Sürükleyerek etrafa bakın · zemine dokunarak ya da ok tuşlarıyla yürüyün · merdivenle ya da kat düğmeleriyle kat değiştirin</div>
+  <div class="floors" id="floors"></div>
   <div class="rail" id="rail"></div>
 </nav>
 <div id="fade"></div>
@@ -69,6 +72,7 @@
 <div id="load">Model yükleniyor</div>
 <script src="stops.js"></script>
 <script src="walk-cams.js"></script>
+<script src="plan.js"></script>
 <script type="importmap">
 { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }
 </script>
@@ -76,7 +80,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { Sky } from 'three/addons/objects/Sky.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 const stops = window.TOUR_STOPS || [], cams = window.WALK_CAMS || {};
 const EYE = 1.6, RADIUS = 0.32, SPEED = 2.6;
@@ -89,15 +92,14 @@ const canvas = $('view');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 0.9;
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+const EXPOSURE_OUT = 0.6, EXPOSURE_IN = 0.74;
+renderer.toneMappingExposure = EXPOSURE_IN;
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(72, 1, 0.05, 900);
 camera.rotation.order = 'YXZ';
 
-// sun as in the renders: 150 degrees clockwise from the plan's +y, 32 degrees high
+// sky with the sun where the renders have it: 150 degrees clockwise from the plan's +y, 32 degrees high
 const az = THREE.MathUtils.degToRad(150), el = THREE.MathUtils.degToRad(32);
 const sunDir = toPage([Math.sin(az) * Math.cos(el), Math.cos(az) * Math.cos(el), Math.sin(el)]).normalize();
 const sky = new Sky();
@@ -107,76 +109,151 @@ Object.assign(sky.material.uniforms.rayleigh, { value: 1.1 });
 Object.assign(sky.material.uniforms.mieCoefficient, { value: 0.004 });
 Object.assign(sky.material.uniforms.mieDirectionalG, { value: 0.8 });
 sky.material.uniforms.sunPosition.value.copy(sunDir);
-scene.add(sky);
-const pmrem = new THREE.PMREMGenerator(renderer);
-scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-scene.environmentIntensity = 0.55;
-scene.add(new THREE.HemisphereLight(0xf4f6ff, 0xe0d9cd, 1.15));
-const sun = new THREE.DirectionalLight(0xfff1dc, 3.6);
-sun.position.copy(sunDir).multiplyScalar(70).add(new THREE.Vector3(0, 0, 3));
-sun.target.position.set(0, 0, 3);
-sun.castShadow = true;
-sun.shadow.mapSize.setScalar(coarse ? 2048 : 4096);
-Object.assign(sun.shadow.camera, { left: -26, right: 26, top: 26, bottom: -26, near: 5, far: 150 });
-sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.04;
-scene.add(sun, sun.target);
-// lawn beyond the modelled plot, so the horizon is not empty
-const far = new THREE.Mesh(new THREE.CircleGeometry(420, 48), new THREE.MeshStandardMaterial({ color: new THREE.Color(0.1, 0.19, 0.06), roughness: 1 }));
-far.rotation.x = -Math.PI / 2; far.position.y = -4.6; far.receiveShadow = true;
-scene.add(far);
-scene.fog = new THREE.Fog(0xcfdcec, 120, 520);
-
-// finishes on the floors: proposals, the same ones as in the realistic frames
-const PLASTER = new THREE.Color(0.8, 0.77, 0.72), LIMESTONE = new THREE.Color(0.7, 0.63, 0.52), OAK = new THREE.Color(0.56, 0.4, 0.25), CONCRETE = new THREE.Color(0.5, 0.5, 0.48);
-function tintFloors(mesh) {
-  mesh.updateWorldMatrix(true, false);
-  const g = mesh.geometry = mesh.geometry.clone(), pos = g.attributes.position, nor = g.attributes.normal;
-  const col = new Float32Array(pos.count * 3), v = new THREE.Vector3(), n = new THREE.Vector3(), nm = new THREE.Matrix3().getNormalMatrix(mesh.matrixWorld);
-  for (let i = 0; i < pos.count; i++) {
-    v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
-    n.fromBufferAttribute(nor, i).applyMatrix3(nm).normalize();
-    let c = PLASTER;
-    if (n.y > 0.7) {
-      if (Math.abs(v.y - 3.96) < 0.2) c = OAK;
-      else if (Math.abs(v.y) < 0.2) c = LIMESTONE;
-      else if (Math.abs(v.y + 4.0) < 0.2) c = (v.x > 0.4 && v.z > 4.8) ? CONCRETE : LIMESTONE;
-    }
-    col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+// What the eye sees outside is drawn, not computed, and keeps its brightness when the exposure opens up indoors:
+// a clear sky with a few thin clouds and a wooded ridge all around (surroundings are a proposal, the plot is not surveyed).
+{
+  const rnd = (() => { let a = 20261223; return () => { a = (a * 1664525 + 1013904223) >>> 0; return a / 4294967296; }; })();
+  const c = document.createElement('canvas'); c.width = 2048; c.height = 1024;
+  const g = c.getContext('2d'), grad = g.createLinearGradient(0, 0, 0, 512);
+  grad.addColorStop(0, '#3f78bd'); grad.addColorStop(0.55, '#7fabd9'); grad.addColorStop(0.86, '#c3d8ea'); grad.addColorStop(1, '#dde8f0');
+  g.fillStyle = grad; g.fillRect(0, 0, 2048, 512);
+  g.fillStyle = '#dde8f0'; g.fillRect(0, 512, 2048, 512);
+  g.filter = 'blur(14px)';
+  for (let i = 0; i < 26; i++) {
+    const x = rnd() * 2048, y = 250 + rnd() * 190, w = 90 + rnd() * 200, h = 5 + rnd() * 12;
+    g.fillStyle = 'rgba(255,255,255,' + (0.1 + rnd() * 0.22).toFixed(2) + ')';
+    for (const dx of [-2048, 0, 2048]) { g.beginPath(); g.ellipse(x + dx, y, w, h, 0, 0, 7); g.fill(); }
   }
-  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  mesh.material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78 });
+  g.filter = 'none';
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(760, 48, 24), new THREE.MeshBasicMaterial({ map: t, side: THREE.BackSide, toneMapped: false, fog: false, depthWrite: false }));
+  dome.renderOrder = -3; scene.add(dome);
+
+  const W = 4096, H = 512, r = document.createElement('canvas'); r.width = W; r.height = H;
+  const k = r.getContext('2d');
+  // each ridge: a few whole waves around the circle (so the ends meet), a rough canopy edge on top
+  const ridge = (base, amp, waves, bump, top, bottom, tex) => {
+    const ph = waves.map(() => rnd() * 7), edge = [];
+    for (let x = 0; x <= W; x += 2) {
+      const a = x / W * Math.PI * 2;
+      let y = base; waves.forEach((n, i) => { y -= amp / (i + 1) * (0.5 + 0.5 * Math.sin(a * n + ph[i])); });
+      edge.push(y - bump * (0.55 * Math.abs(Math.sin(a * 211 + ph[0])) + 0.45 * Math.abs(Math.sin(a * 487 + ph[1])) + 0.5 * rnd()));
+    }
+    const f = k.createLinearGradient(0, base - amp * 1.6, 0, H); f.addColorStop(0, top); f.addColorStop(1, bottom);
+    k.save(); k.fillStyle = f; k.beginPath(); k.moveTo(0, H);
+    edge.forEach((y, i) => k.lineTo(i * 2, y)); k.lineTo(W, H); k.closePath(); k.fill(); k.clip();
+    // tree crowns: small lighter and darker patches inside the ridge
+    for (let i = 0; i < 2600; i++) {
+      const x = rnd() * W, y = base - amp * 1.7 + rnd() * (H - base + amp * 1.7), w = bump * (0.6 + rnd() * 1.6);
+      k.fillStyle = rnd() < 0.5 ? 'rgba(20,40,18,' + (0.05 + rnd() * 0.12 * tex).toFixed(3) + ')' : 'rgba(190,210,150,' + (0.03 + rnd() * 0.1 * tex).toFixed(3) + ')';
+      k.beginPath(); k.ellipse(x, y, w, w * 0.6, 0, 0, 7); k.fill();
+    }
+    k.restore();
+  };
+  ridge(318, 95, [2, 3, 7, 13], 3, '#a9bcc4', '#9db3ad', 0.3);
+  ridge(378, 80, [3, 5, 11, 19], 6, '#7c9a82', '#6a8a6b', 0.7);
+  ridge(446, 55, [4, 9, 17, 29], 12, '#55764a', '#44633a', 1);
+  const rt = new THREE.CanvasTexture(r); rt.colorSpace = THREE.SRGBColorSpace; rt.wrapS = THREE.RepeatWrapping; rt.anisotropy = 4;
+  const hills = new THREE.Mesh(new THREE.CylinderGeometry(480, 480, 130, 96, 1, true),
+    new THREE.MeshBasicMaterial({ map: rt, side: THREE.BackSide, transparent: true, toneMapped: false, fog: false, depthWrite: false }));
+  hills.position.y = 65 - 14; hills.renderOrder = -2; scene.add(hills);
 }
+// reflections on glass, water and mirrors come from the same sky
+const pmrem = new THREE.PMREMGenerator(renderer);
+{
+  const env = new THREE.Scene(), s2 = new Sky();
+  s2.scale.setScalar(800); s2.material.uniforms.sunPosition.value.copy(sunDir);
+  for (const k of ['turbidity', 'rayleigh', 'mieCoefficient', 'mieDirectionalG']) s2.material.uniforms[k].value = sky.material.uniforms[k].value;
+  const ground = new THREE.Mesh(new THREE.CircleGeometry(400, 24), new THREE.MeshBasicMaterial({ color: 0x4d5a3a }));
+  ground.rotation.x = -Math.PI / 2; ground.position.y = -2;
+  env.add(s2, ground);
+  scene.environment = pmrem.fromScene(env, 0.02).texture;
+}
+scene.fog = new THREE.Fog(0xb9cdb4, 160, 620);
+
+// The light is not computed here: it was path-traced once (sun, sky, bounces) and stored per floor in lm-*.jpg.
+// Finishes are proposals, the same ones as in the realistic frames; the textures tile in metres.
+const texLoader = new THREE.TextureLoader();
+THREE.DefaultLoadingManager.onLoad = () => $('load').classList.add('off');     // model, light and finishes are all in
+const lightmaps = {}, LIGHT = 1.0;
+// lm-*.jpg stores (radiance / 3) ^ 0.62; the shader turns it back into radiance, so shade and sun keep their true ratio
+const decodeLight = (shader) => {
+  shader.fragmentShader = shader.fragmentShader.replace('lightMapTexel.rgb * lightMapIntensity * RECIPROCAL_PI',
+    '3.0 * pow( lightMapTexel.rgb, vec3( 1.613 ) ) * lightMapIntensity');
+};
+function lightmap(group) {
+  if (!lightmaps[group]) {
+    // phones get the light at half size: four 4096 px textures are too much memory there
+    const t = lightmaps[group] = coarse ? new THREE.Texture() : texLoader.load('model/lm-' + group + '.jpg');
+    t.flipY = false; t.channel = 1; t.colorSpace = THREE.NoColorSpace; t.anisotropy = 4;
+    if (coarse) {
+      THREE.DefaultLoadingManager.itemStart('lm-' + group);
+      const img = new Image();
+      img.onload = () => {
+        const c = document.createElement('canvas'); c.width = c.height = Math.min(2048, img.width);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        t.image = c; t.needsUpdate = true; THREE.DefaultLoadingManager.itemEnd('lm-' + group);
+      };
+      img.onerror = () => THREE.DefaultLoadingManager.itemEnd('lm-' + group);
+      img.src = 'model/lm-' + group + '.jpg';
+    }
+  }
+  return lightmaps[group];
+}
+const finishes = {};
+function finish(name, metres) {
+  const key = name + metres;
+  if (!finishes[key]) {
+    const t = finishes[key] = texLoader.load('tex/' + name + '.jpg');
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.setScalar(1 / metres); t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  }
+  return finishes[key];
+}
+const FINISH = {
+  floor_oak: ['oak', 2.4], floor_stone: ['stone', 2.4], floor_concrete: ['concrete', 3], stair_oak: ['oak', 2.4],
+  plaster_warm_white: ['plaster', 2], slab_plaster: ['plaster', 2], fascia_white: ['plaster', 2], retaining_concrete: ['concrete', 3],
+  lawn: ['grass', 2], fabric_beige: ['fabric', 0.5], bed_linen: ['fabric', 0.5], pool_tile: ['stone', 0.6],
+  wood_walnut: ['oak', 2.4], wardrobe_light_oak: ['oak', 2.4], worktop_stone: ['concrete', 3]
+};
+const TINT = { lawn: [0.18, 0.29, 0.1], stair_oak: [0.56, 0.4, 0.25], wood_walnut: [0.42, 0.29, 0.18] };
 
 const colliders = [], floors = [], tappable = [];
-const FLOOR_MATS = new Set(['slab_plaster', 'stair_oak', 'lawn', 'retaining_concrete']);
+const FLOOR_MATS = new Set(['floor_oak', 'floor_stone', 'floor_concrete', 'slab_plaster', 'stair_oak', 'lawn', 'retaining_concrete']);
 const GLASS = { glass_clear: 0.1, glass_railing: 0.2 };
 new GLTFLoader().load('model/ev.glb', (gltf) => {
   gltf.scene.traverse((o) => {
     if (!o.isMesh) return;
     const name = o.material.name;
-    if (name === 'door_oak') { o.visible = false; return; }          // interior door leaves stand open, the openings are as drawn
-    o.castShadow = o.receiveShadow = true;
     if (name in GLASS) {
-      o.material = new THREE.MeshStandardMaterial({ color: 0xdfeef2, transparent: true, opacity: GLASS[name], roughness: 0.04, metalness: 0, depthWrite: false, envMapIntensity: 2.2 });
-      o.castShadow = false; o.renderOrder = 2;
+      o.material = new THREE.MeshStandardMaterial({ color: 0xdfeef2, transparent: true, opacity: GLASS[name], roughness: 0.03, metalness: 0, depthWrite: false, envMapIntensity: 1.1 });
+      o.renderOrder = 2;
       if (name === 'glass_railing') colliders.push(o);
       return;
     }
     if (name === 'pool_water') {
-      o.material = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.13, 0.5, 0.56), transparent: true, opacity: 0.78, roughness: 0.06, envMapIntensity: 2 });
-      o.castShadow = false; o.renderOrder = 1; return;
+      o.material = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.1, 0.42, 0.5), transparent: true, opacity: 0.7, roughness: 0.05, envMapIntensity: 1.2 });
+      o.renderOrder = 1; return;
     }
-    if (name === 'slab_plaster') tintFloors(o);
-    if (name === 'lawn') o.material.color.setRGB(0.1, 0.19, 0.06);
-    if (name === 'mirror') { o.material.metalness = 1; o.material.roughness = 0.03; }
+    if (name === 'mirror') { o.material = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 1, roughness: 0.03, envMapIntensity: 0.6 }); colliders.push(o); return; }
+    const group = ((o.name.match(/^g_([a-z0-9]+)/) || (o.parent && o.parent.name.match(/^g_([a-z0-9]+)/)) || [])[1]);
+    const color = name in TINT ? new THREE.Color(...TINT[name]) : o.material.color.clone();
+    const m = new THREE.MeshBasicMaterial({ color, name });
+    if (group) { m.lightMap = lightmap(group); m.lightMapIntensity = LIGHT; m.onBeforeCompile = decodeLight; }
+    if (FINISH[name]) m.map = finish(...FINISH[name]);
+    o.material = m;
     if (FLOOR_MATS.has(name)) floors.push(o);
     if (name !== 'stair_oak' && name !== 'lawn') colliders.push(o);
     tappable.push(o);
   });
   scene.add(gltf.scene);
   jump(Math.max(0, stops.findIndex((s) => s.id.indexOf('ic-01') === 0)), true);
-  $('load').classList.add('off');
 }, undefined, () => { $('load').textContent = 'Model yüklenemedi'; });
+// lawn beyond the modelled plot, so the horizon is not empty
+const far = new THREE.Mesh(new THREE.CircleGeometry(520, 48), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.18, 0.29, 0.1).multiplyScalar(1.55), map: finish('grass', 7) }));
+far.geometry.attributes.uv.array.forEach((v, i, a) => { a[i] = (v - 0.5) * 1040; });
+far.rotation.x = -Math.PI / 2; far.position.y = -4.6;
+scene.add(far);
 
 // ---- walking
 const eye = new THREE.Vector3(0, EYE, 0);
@@ -193,13 +270,18 @@ function blocked(dir, len) {
   }
   return false;
 }
+function groundAt(x, z, feet) {
+  ray.set(new THREE.Vector3(x, feet + 0.9, z), DOWN); ray.near = 0; ray.far = airborne ? 60 : 1.45;
+  return ray.intersectObjects(floors, false)[0];
+}
 function step(dx, dz) {
   const len = Math.hypot(dx, dz);
   if (len < 1e-6) return false;
   if (blocked(new THREE.Vector3(dx / len, 0, dz / len), len)) return false;
   const feet = eyeY - EYE;
-  ray.set(new THREE.Vector3(eye.x + dx, feet + 0.9, eye.z + dz), DOWN); ray.near = 0; ray.far = airborne ? 60 : 1.45;
-  const hit = ray.intersectObjects(floors, false)[0];
+  // treads and slab edges leave joints of a few centimetres: look a little further ahead before calling it an edge
+  const hit = groundAt(eye.x + dx, eye.z + dz, feet) || groundAt(eye.x + dx + dx / len * 0.12, eye.z + dz + dz / len * 0.12, feet) ||
+    groundAt(eye.x + dx + dx / len * 0.2, eye.z + dz + dz / len * 0.2, feet);
   if (!hit) return false;                                              // no floor ahead: an edge, the pool, a void
   eye.x += dx; eye.z += dz; eyeY = hit.point.y + EYE;
   return true;
@@ -218,6 +300,7 @@ function nearestStop() {
 function label(i) {
   if (i === current || i < 0) return;
   current = i;
+  document.querySelectorAll('#floors .btn').forEach((b) => b.classList.toggle('on', b.dataset.floor === stops[i].floor));
   $('floor').textContent = stops[i].floor; $('title').textContent = stops[i].title;
   document.querySelectorAll('.stop').forEach((b, k) => b.classList.toggle('on', k === i));
   const on = document.querySelector('.stop.on'); if (on) on.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
@@ -261,7 +344,7 @@ canvas.addEventListener('pointerup', (e) => {
   else { walkTo = hit.point.clone().addScaledVector(n, 0.5); marker.visible = false; }
   $('hint').style.opacity = 0;
 });
-addEventListener('keydown', (e) => { const k = e.key.toLowerCase(); if ('wasd'.includes(k) || k.startsWith('arrow')) { keys.add(k); walkTo = null; marker.visible = false; e.preventDefault(); } if (k === 'escape') $('photo').classList.remove('on'); });
+addEventListener('keydown', (e) => { if (plan.isOpen()) return; const k = e.key.toLowerCase(); if ('wasd'.includes(k) || k.startsWith('arrow')) { keys.add(k); walkTo = null; marker.visible = false; e.preventDefault(); } if (k === 'escape') $('photo').classList.remove('on'); });
 addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
 document.querySelectorAll('#pad button').forEach((b) => {
   const k = b.dataset.k;
@@ -277,9 +360,48 @@ stops.forEach((s, i) => {
   b.append(sp, t); b.onclick = () => jump(i);
   $('rail').appendChild(b);
 });
+const floorNames = stops.map((s) => s.floor).filter((f, i, a) => a.indexOf(f) === i);
+floorNames.forEach((f) => {
+  const b = document.createElement('button');
+  b.className = 'btn'; b.textContent = f; b.dataset.floor = f;
+  b.onclick = () => jump(stops.findIndex((s) => s.floor === f && cams[s.id]));
+  $('floors').appendChild(b);
+});
+const plan = window.TourPlan({
+  stops: stops.filter((s) => cams[s.id]).map((s) => ({ id: s.id, title: s.title, plan: s.plan, x: cams[s.id].eye[0], y: cams[s.id].eye[1] })),
+  onPick: (id) => jump(stops.findIndex((s) => s.id === id))
+});
+const UP = new THREE.Vector3(0, 1, 0);
+let exposure = EXPOSURE_IN, sincePlan = 1;
+function surroundings(dt) {
+  // the plan follows the level under the feet; the exposure opens up under a ceiling, as the eye does
+  const feet = eyeY - EYE, key = feet < -2 ? 'bodrum' : (feet > 2 && feet < 6 ? 'kat1' : 'zemin');
+  plan.set(key, eye.x, -eye.z, -yaw * 180 / Math.PI);
+  ray.set(eye, UP); ray.near = 0; ray.far = 14;
+  exposure = ray.intersectObjects(colliders, false).length ? EXPOSURE_IN : EXPOSURE_OUT;
+}
 $('real').onclick = () => { const s = stops[current]; if (!s) return; $('photoImg').src = s.image; $('photoTitle').textContent = s.title; $('photo').classList.add('on'); };
 $('photoClose').onclick = () => $('photo').classList.remove('on');
 $('photoImg').onclick = () => $('photo').classList.remove('on');
+
+// test hook: position, and a walk towards a plan point computed without waiting for frames (for checking stairs and edges)
+window.walk = {
+  where: () => [eye.x, -eye.z, eyeY - EYE].map((v) => +v.toFixed(2)),
+  sim: (x, y) => {
+    for (let i = 0; i < 900; i++) {
+      const dx = x - eye.x, dz = -y - eye.z, dist = Math.hypot(dx, dz), d = Math.min(dist, 0.04);
+      if (dist < 0.05 || !move(dx / dist * d, dz / dist * d)) break;
+    }
+    eye.y = eyeY; return window.walk.where();
+  },
+  probe: (dx, dy) => [0.3, 1.1].map((h) => {
+    ray.set(new THREE.Vector3(eye.x, eyeY - EYE + h, eye.z), new THREE.Vector3(dx, 0, -dy).normalize()); ray.near = 0; ray.far = 3;
+    const hit = ray.intersectObjects(colliders, false)[0];
+    return hit ? h + ': ' + hit.object.material.name + ' @' + hit.distance.toFixed(2) + ' y' + hit.point.y.toFixed(2) : h + ': -';
+  }),
+  floorAt: (x, y, z) => { ray.set(new THREE.Vector3(x, z, -y), DOWN); ray.near = 0; ray.far = 3; return ray.intersectObjects(floors, false).slice(0, 3).map((h) => h.object.material.name + ' y' + h.point.y.toFixed(2)); },
+  put: (x, y, z) => { eye.set(x, z + EYE, -y); eyeY = z + EYE; airborne = false; return window.walk.where(); }
+};
 
 function resize() {
   const w = innerWidth, h = innerHeight;
@@ -306,6 +428,9 @@ renderer.setAnimationLoop((now) => {
   if (moved && airborne && Math.abs(eye.y - eyeY) < 0.05) airborne = false;
   eye.y += (eyeY - eye.y) * Math.min(1, dt * (airborne ? 3 : 12));
   camera.position.copy(eye); camera.rotation.set(pitch, yaw, 0);
+  sincePlan += dt;
+  if (sincePlan > 0.12 && colliders.length) { sincePlan = 0; surroundings(dt); }
+  renderer.toneMappingExposure += (exposure - renderer.toneMappingExposure) * Math.min(1, dt * 2.5);
   sinceLabel += dt;
   if (moved && sinceLabel > 0.4) { sinceLabel = 0; label(nearestStop()); }
   renderer.render(scene, camera);

@@ -49,7 +49,15 @@
   .stop.on span { opacity: 1; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
   .walk { position: fixed; right: 34px; top: 54px; background: var(--accent); color: #14110b; font-size: 12px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; text-decoration: none; padding: 10px 16px; border-radius: 999px; }
   @media (max-width: 700px) { .walk { right: 18px; top: 44px; } }
-  .hide-ui header, .hide-ui nav, .hide-ui .arrow, .hide-ui .shade { opacity: 0; transition: opacity .5s; }
+  .spots { position: fixed; inset: 0; pointer-events: none; opacity: 0; transition: opacity .5s; }
+  .spots.on { opacity: 1; }
+  .spot { position: absolute; width: 58px; height: 58px; margin: -29px 0 0 -29px; border: 0; background: none; cursor: pointer; pointer-events: auto; padding: 0; }
+  .spot:before { content: ""; position: absolute; inset: 9px; border-radius: 50%; border: 2px solid #fff; background: rgba(255, 255, 255, .18); transform: scaleY(.5); box-shadow: 0 0 18px rgba(0, 0, 0, .45); transition: background .2s, border-color .2s; }
+  .spot:hover:before, .spot:focus-visible:before { background: var(--accent); border-color: var(--accent); }
+  .spot:focus-visible { outline: none; }
+  .spot span { position: absolute; left: 50%; bottom: 50px; transform: translateX(-50%); white-space: nowrap; background: rgba(13, 13, 12, .85); color: var(--ink); font-size: 11px; letter-spacing: .06em; padding: 5px 9px; border-radius: 3px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  .spot:hover span, .spot:focus-visible span { opacity: 1; }
+  .hide-ui header, .hide-ui nav, .hide-ui .arrow, .hide-ui .shade, .hide-ui .spots { opacity: 0; transition: opacity .5s; }
   header, nav, .arrow, .shade { transition: opacity .5s; }
   @media (max-width: 700px) { header { padding: 18px; } nav { padding: 0 18px 16px; } .arrow { display: none; } .stop { width: 116px; } .stop span { height: 66px; } .draft { left: 18px; top: 96px; } }
   @media (prefers-reduced-motion: reduce) { .stage img { transition: opacity .3s linear; } .stage img.leave, .stage img.enter { transform: none; } }
@@ -58,6 +66,7 @@
 <body>
 <div class="stage" id="stage"><img id="a" alt=""><img id="b" alt=""><video id="clip" muted playsinline preload="auto"></video></div>
 <div class="shade"></div>
+<div class="spots" id="spots"></div>
 <header>
   <div class="where"><small id="floor"></small><h1 id="title"></h1></div>
   <div class="count" id="count"></div>
@@ -71,12 +80,36 @@
   <div class="rail" id="rail"></div>
 </nav>
 <script src="stops.js"></script>
+<script src="walk-cams.js"></script>
+<script src="plan.js"></script>
 <script>
 (function () {
   var stops = window.TOUR_STOPS || [], clips = window.TOUR_CLIPS || {};
   var imgs = [document.getElementById('a'), document.getElementById('b')], front = 0, current = -1, busy = false;
   var clip = document.getElementById('clip'), rail = document.getElementById('rail'), floorsEl = document.getElementById('floors');
   var floors = stops.map(function (s) { return s.floor; }).filter(function (f, i, a) { return a.indexOf(f) === i; });
+  var cams = window.WALK_CAMS || {}, spots = document.getElementById('spots'), IMG_ASPECT = 16 / 9;
+  var plan = window.TourPlan({
+    stops: stops.filter(function (s) { return cams[s.id]; }).map(function (s) { return { id: s.id, title: s.title, plan: s.plan, x: cams[s.id].eye[0], y: cams[s.id].eye[1] }; }),
+    onPick: function (id) { go(stops.findIndex(function (s) { return s.id === id; })); }
+  });
+  // in-picture links: a ring on the floor where the next viewpoint stands (positions come from the render cameras)
+  function placeSpots() {
+    var w = innerWidth, h = innerHeight, dw = Math.max(w, h * IMG_ASPECT), dh = dw / IMG_ASPECT;
+    [].forEach.call(spots.children, function (b) { b.style.left = ((w - dw) / 2 + b.dataset.x * dw) + 'px'; b.style.top = ((h - dh) / 2 + b.dataset.y * dh) + 'px'; });
+  }
+  function buildSpots(i) {
+    spots.classList.remove('on'); spots.textContent = '';
+    (stops[i].links || []).forEach(function (l) {
+      var k = stops.findIndex(function (s) { return s.id === l.to; }); if (k < 0) return;
+      var b = document.createElement('button'), t = document.createElement('span');
+      b.className = 'spot'; b.dataset.x = l.x; b.dataset.y = l.y; b.setAttribute('aria-label', stops[k].title); t.textContent = stops[k].title;
+      b.appendChild(t); b.onclick = function () { go(k); }; spots.appendChild(b);
+    });
+    placeSpots();
+    setTimeout(function () { if (current === i) spots.classList.add('on'); }, 1100);
+  }
+  addEventListener('resize', placeSpots);
 
   floors.forEach(function (f) {
     var b = document.createElement('button');
@@ -102,6 +135,9 @@
     document.getElementById('draft').classList.toggle('on', !!s.draft);
     [].forEach.call(rail.children, function (b, k) { b.classList.toggle('on', k === i); });
     [].forEach.call(floorsEl.children, function (b) { b.classList.toggle('on', b.dataset.floor === s.floor); });
+    var c = cams[s.id];
+    if (c) plan.set(s.plan, c.eye[0], c.eye[1], Math.atan2(c.target[0] - c.eye[0], c.target[1] - c.eye[1]) * 180 / Math.PI);
+    buildSpots(i);
     var el = rail.children[i];
     rail.scrollTo({ left: el.offsetLeft - rail.clientWidth / 2 + el.clientWidth / 2, behavior: 'smooth' });
   }
@@ -128,6 +164,7 @@
   document.getElementById('prev').onclick = function () { go(current - 1); };
   document.getElementById('next').onclick = function () { go(current + 1); };
   document.addEventListener('keydown', function (e) {
+    if (plan.isOpen()) return;
     if (e.key === 'ArrowRight' || e.key === ' ') go(current + 1);
     if (e.key === 'ArrowLeft') go(current - 1);
     if (e.key.toLowerCase() === 'h') document.body.classList.toggle('hide-ui');
